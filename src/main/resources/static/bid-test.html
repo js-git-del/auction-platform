@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>경매 입찰 테스트</title>
+<style>
+  body { font-family: sans-serif; max-width: 640px; margin: 24px auto; padding: 0 12px; }
+  fieldset { margin-bottom: 12px; }
+  input { padding: 4px; }
+  button { padding: 4px 10px; }
+  #price { font-size: 22px; font-weight: bold; }
+  #log { background: #111; color: #ddd; padding: 8px; height: 260px; overflow-y: auto; font-size: 13px; white-space: pre-wrap; }
+  .err { color: #ff7b7b; } .ok { color: #7bff9a; } .info { color: #9ac7ff; }
+</style>
+</head>
+<body>
+<h2>경매 실시간 입찰 테스트</h2>
+
+<fieldset>
+  <legend>1. 계정</legend>
+  <input id="username" placeholder="아이디" value="buyer1">
+  <input id="password" type="password" placeholder="비밀번호" value="test1234!">
+  <button onclick="signup()">가입</button>
+  <button onclick="login()">로그인</button>
+  <span id="who"></span>
+</fieldset>
+
+<fieldset>
+  <legend>2. 경매 연결</legend>
+  경매 ID <input id="auctionId" size="4" value="1">
+  <button onclick="connect()">연결</button>
+  <button onclick="disconnect()">끊기</button>
+  <div>현재가 <span id="price">-</span> / 상태 <span id="status">-</span> / 입찰단위 <span id="unit">-</span></div>
+</fieldset>
+
+<fieldset>
+  <legend>3. 입찰</legend>
+  <input id="amount" type="number" placeholder="금액">
+  <button onclick="bid()">입찰</button>
+</fieldset>
+
+<div id="log"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+<script>
+  let token = null, client = null;
+  const $ = id => document.getElementById(id);
+
+  function log(msg, cls) {
+    const d = document.createElement('div');
+    d.className = cls || '';
+    d.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+    $('log').appendChild(d);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+
+  async function post(path, body) {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const t = await r.text();
+    if (!r.ok) throw new Error(r.status + ' ' + t);
+    return t ? JSON.parse(t) : {};
+  }
+
+  async function signup() {
+    try {
+      const u = $('username').value;
+      await post('/api/auth/signup', {username: u, password: $('password').value, email: u + '@test.com'});
+      log('가입 완료: ' + u, 'ok');
+    } catch (e) { log('가입 실패: ' + e.message, 'err'); }
+  }
+
+  async function login() {
+    try {
+      const res = await post('/api/auth/login', {username: $('username').value, password: $('password').value});
+      token = res.accessToken;
+      $('who').textContent = ' 로그인: ' + $('username').value;
+      log('로그인 성공', 'ok');
+    } catch (e) { log('로그인 실패: ' + e.message, 'err'); }
+  }
+
+  function showAuction(a) {
+    $('price').textContent = a.currentPrice != null ? a.currentPrice : a.amount;
+    if (a.status) $('status').textContent = a.status;
+    if (a.bidUnit) $('unit').textContent = a.bidUnit;
+  }
+
+  async function connect() {
+    if (!token) { log('먼저 로그인하세요.', 'err'); return; }
+    if (client) await client.deactivate();
+    const id = $('auctionId').value;
+
+    try {
+      const r = await fetch('/api/auctions/' + id);
+      if (r.ok) showAuction(await r.json()); else log('경매 조회 실패: ' + r.status, 'err');
+    } catch (e) { log('경매 조회 오류: ' + e.message, 'err'); }
+
+    client = new StompJs.Client({
+      brokerURL: (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
+      connectHeaders: {Authorization: 'Bearer ' + token},
+      reconnectDelay: 0
+    });
+    client.onConnect = () => {
+      log('연결됨. /topic/auctions/' + id + ' 구독', 'ok');
+      client.subscribe('/topic/auctions/' + id, f => {
+        const m = JSON.parse(f.body);
+        log('[입찰] ' + m.bidder + ' 님 ' + m.amount + '원', 'info');
+        $('price').textContent = m.amount;
+      });
+      client.subscribe('/user/queue/errors', f => {
+        const e = JSON.parse(f.body);
+        log('[거절] ' + e.code + ' - ' + e.message, 'err');
+      });
+    };
+    client.onStompError = f => log('STOMP 오류: ' + (f.headers['message'] || ''), 'err');
+    client.onWebSocketClose = () => log('연결 종료', 'err');
+    client.activate();
+  }
+
+  async function disconnect() {
+    if (client) { await client.deactivate(); client = null; }
+  }
+
+  function bid() {
+    if (!client || !client.connected) { log('먼저 연결하세요.', 'err'); return; }
+    client.publish({
+      destination: '/app/auctions/' + $('auctionId').value + '/bid',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({amount: Number($('amount').value)})
+    });
+  }
+</script>
+</body>
+</html>

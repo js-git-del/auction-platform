@@ -1,0 +1,50 @@
+# 앱 + DB + Nginx 전체 실행:  docker compose up -d --build
+# (docker-compose.dev.yml 은 개발용으로 DB만 띄우는 파일이고, 이 파일과 프로젝트 이름/볼륨이 분리되어 있다)
+name: auction-prod
+
+services:
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: auction
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-time-zone=+09:00
+    volumes:
+      - dbdata:/var/lib/mysql
+    # 외부에 포트를 열지 않는다. 앱 컨테이너만 db:3306 으로 접근한다.
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      # application.yml 의 localhost:3307 대신 컨테이너 안에서 쓸 주소로 덮어쓴다
+      SPRING_DATASOURCE_URL: jdbc:mariadb://db:3306/auction
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy   # DB가 준비된 뒤에 앱을 시작한다 (Flyway가 DB 접속을 필요로 한다)
+    expose:
+      - "8080"                       # Nginx에게만 보이고, 호스트에는 열지 않는다
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+
+volumes:
+  dbdata:
