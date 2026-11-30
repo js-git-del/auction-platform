@@ -18,6 +18,15 @@ public interface AuctionMapper {
 
     AuctionDetailRow findDetailById(Long id);
 
+    /**
+     * 입찰 조건을 모두 만족할 때만 현재가와 최고 입찰자를 갱신한다. 바뀐 행 수(0 또는 1)를 돌려준다.
+     * 조건 확인과 갱신이 SQL 한 문장이라, 동시에 들어와도 DB 행 잠금으로 한 건씩 처리된다.
+     */
+    int updateIfBiddable(@Param("id") Long id,
+                         @Param("bidderId") Long bidderId,
+                         @Param("amount") int amount,
+                         @Param("now") LocalDateTime now);
+
     /** 시작 시각이 지난 SCHEDULED 경매를 ONGOING으로 바꾸고, 바뀐 행 수를 돌려준다. */
     int startDueAuctions(@Param("now") LocalDateTime now);
 

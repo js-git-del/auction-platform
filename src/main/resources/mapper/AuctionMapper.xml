@@ -35,6 +35,21 @@
         WHERE a.id = #{id}
     </select>
 
+    <!-- 진행 중 + 종료 전 + 판매자 아님 + 이미 최고 입찰자 아님 + 최소 금액 이상일 때만 갱신 -->
+    <update id="updateIfBiddable">
+        UPDATE auctions
+        SET current_price = #{amount}, highest_bidder_id = #{bidderId}
+        WHERE id = #{id}
+          AND status = 'ONGOING'
+          AND end_at &gt; #{now}
+          AND seller_id &lt;&gt; #{bidderId}
+          AND (highest_bidder_id IS NULL OR highest_bidder_id &lt;&gt; #{bidderId})
+          AND (
+                (highest_bidder_id IS NULL AND #{amount} &gt;= start_price)
+             OR (highest_bidder_id IS NOT NULL AND #{amount} &gt;= current_price + bid_unit)
+          )
+    </update>
+
     <update id="startDueAuctions">
         UPDATE auctions
         SET status = 'ONGOING'
