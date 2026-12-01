@@ -33,6 +33,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**").permitAll()   // 가입·로그인은 누구나
                         .requestMatchers(HttpMethod.GET, "/api/auctions", "/api/auctions/**").permitAll() // 경매 조회는 누구나
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
+                                "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll() // API 문서 (운영에서는 제한)
                         .requestMatchers("/ws/**").permitAll()          // WebSocket 핸드셰이크 (JWT는 STOMP CONNECT에서 검증)
                         .requestMatchers(HttpMethod.GET, "/bid-test.html").permitAll() // 개발용 테스트 페이지
                         .anyRequest().authenticated())                 // 나머지는 토큰 필요
