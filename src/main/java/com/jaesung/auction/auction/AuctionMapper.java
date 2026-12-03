@@ -30,6 +30,9 @@ public interface AuctionMapper {
     /** 시작 시각이 지난 SCHEDULED 경매를 ONGOING으로 바꾸고, 바뀐 행 수를 돌려준다. */
     int startDueAuctions(@Param("now") LocalDateTime now);
 
+    /** 종료 시각이 지난 ONGOING 경매의 id 목록. 종료 알림 대상을 구할 때 쓴다. */
+    List<Long> findIdsToEnd(@Param("now") LocalDateTime now);
+
     /** 종료 시각이 지난 ONGOING 경매를 ENDED로 바꾸고, 바뀐 행 수를 돌려준다. */
     int endDueAuctions(@Param("now") LocalDateTime now);
 }

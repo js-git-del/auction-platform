@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 - 실시간 경매</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top" id="nav"></header>
+<main class="wrap">
+  <div class="narrow">
+    <h1>시작하기</h1>
+    <p class="lead">경매 구경은 로그인 없이 할 수 있고, 입찰과 등록은 로그인이 필요해요.</p>
+    <div class="tabs"><button class="tab on" id="tabLogin">로그인</button><button class="tab" id="tabSignup">회원가입</button></div>
+    <form class="panel" id="form" novalidate>
+      <label for="username">아이디</label>
+      <input id="username" autocomplete="username" maxlength="50">
+      <div class="hint" id="usernameHint" hidden>3자 이상 입력해 주세요.</div>
+      <div id="emailBox" hidden>
+        <label for="email">이메일</label>
+        <input id="email" type="email" autocomplete="email">
+      </div>
+      <label for="password">비밀번호</label>
+      <input id="password" type="password" autocomplete="current-password" maxlength="72">
+      <div class="hint" id="pwHint" hidden>8자 이상 입력해 주세요.</div>
+      <div class="error" id="error" role="alert"></div>
+      <div class="sep"></div>
+      <button class="btn block" id="submit" type="submit">로그인</button>
+    </form>
+  </div>
+</main>
+<script src="js/common.js"></script>
+<script>
+  const { $ } = App;
+  const next = App.safeNext(new URLSearchParams(location.search).get('next'));
+  let mode = 'login';
+
+  function setMode(m) {
+    mode = m;
+    $('tabLogin').className = 'tab' + (m === 'login' ? ' on' : '');
+    $('tabSignup').className = 'tab' + (m === 'signup' ? ' on' : '');
+    $('emailBox').hidden = m !== 'signup';
+    $('usernameHint').hidden = $('pwHint').hidden = m !== 'signup';
+    $('password').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+    $('submit').textContent = m === 'signup' ? '가입하고 시작하기' : '로그인';
+    $('error').textContent = '';
+  }
+  $('tabLogin').onclick = () => setMode('login');
+  $('tabSignup').onclick = () => setMode('signup');
+
+  function validate(u, p, e) {
+    if (!u) return '아이디를 입력해 주세요.';
+    if (!p) return '비밀번호를 입력해 주세요.';
+    if (mode === 'signup') {
+      if (u.length < 3) return '아이디는 3자 이상이어야 해요.';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return '이메일 형식이 올바르지 않아요.';
+      if (p.length < 8) return '비밀번호는 8자 이상이어야 해요.';
+    }
+    return null;
+  }
+
+  $('form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const u = $('username').value.trim(), p = $('password').value, e = $('email').value.trim();
+    const problem = validate(u, p, e);
+    if (problem) { $('error').textContent = problem; return; }
+    $('submit').disabled = true;
+    $('error').textContent = '';
+    try {
+      if (mode === 'signup') await App.api('/api/auth/signup', { method: 'POST', body: { username: u, email: e, password: p } });
+      const res = await App.api('/api/auth/login', { method: 'POST', body: { username: u, password: p } });
+      App.setSession(res.accessToken, u);
+      location.href = next;
+    } catch (err) {
+      $('error').textContent = err.message;
+      $('submit').disabled = false;
+    }
+  };
+  if (App.getToken()) location.replace(next);
+</script>
+</body>
+</html>

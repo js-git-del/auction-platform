@@ -36,6 +36,8 @@ public class SecurityConfig {
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll() // API 문서 (운영에서는 제한)
                         .requestMatchers("/ws/**").permitAll()          // WebSocket 핸드셰이크 (JWT는 STOMP CONNECT에서 검증)
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/login.html", "/new.html", "/auction.html",
+                                "/css/**", "/js/**", "/favicon.ico").permitAll() // 화면(정적 파일). 데이터는 위의 API 규칙으로 보호된다
                         .requestMatchers(HttpMethod.GET, "/bid-test.html").permitAll() // 개발용 테스트 페이지
                         .anyRequest().authenticated())                 // 나머지는 토큰 필요
                 // 로그인 필터 앞에서 JWT를 먼저 확인

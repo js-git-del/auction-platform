@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>경매 상세 - 실시간 경매</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top" id="nav"></header>
+<main class="wrap">
+  <div id="fatal" class="error" role="alert"></div>
+  <div class="detail" id="content" hidden>
+    <section class="panel">
+      <span class="badge" id="badge"></span>
+      <h1 class="title" id="title"></h1>
+      <div class="desc" id="desc"></div>
+      <dl class="info">
+        <dt>판매자</dt><dd id="seller"></dd>
+        <dt>시작 가격</dt><dd id="startPrice"></dd>
+        <dt>입찰 단위</dt><dd id="bidUnit"></dd>
+        <dt>시작</dt><dd id="startAt"></dd>
+        <dt>종료</dt><dd id="endAt"></dd>
+      </dl>
+      <div class="sep"></div>
+      <a href="index.html">← 목록으로</a>
+    </section>
+
+    <section>
+      <div class="panel">
+        <div class="now-label">현재 가격</div>
+        <div class="now" id="now"></div>
+        <div class="top-bidder" id="topBidder"></div>
+        <div class="timer" id="timer"></div>
+        <div class="status-line"><span class="dot" id="dot"></span><span id="liveText"></span></div>
+        <div id="action"></div>
+      </div>
+      <div class="sep"></div>
+      <div class="panel">
+        <h2>입찰 내역</h2>
+        <ul class="feed" id="feed"></ul>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="js/stomp.umd.min.js"></script>
+<script src="js/common.js"></script>
+<script>
+  const { el, $, won, statusLabel } = App;
+  const id = Number(new URLSearchParams(location.search).get('id'));
+  let a = null;            // 경매 정보 (서버에서 받아 실시간으로 갱신)
+  let bids = [];           // 최근 입찰 내역 (최신순)
+  let client = null;
+  let iAmTop = false;      // 내가 현재 최고 입찰자인지 (이름이 마스킹돼 있어 입찰 결과로 확인한다)
+  let lastMyBid = null;    // 방금 보낸 내 입찰 금액
+  let actionKey = '';
+  let lastCheck = 0;
+
+  const me = () => App.getUser();
+  const minBid = () => (a.highestBidder ? a.currentPrice + a.bidUnit : a.startPrice);
+  const pad = (n) => String(n).padStart(2, '0');
+  const clock = (iso) => { const d = App.parseTime(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+  function fatal(msg) {
+    $('content').hidden = true;
+    $('fatal').replaceChildren(msg + ' ', el('a', { href: 'index.html', text: '목록으로 돌아가기' }));
+  }
+
+  // ---------- 화면 그리기 ----------
+  function renderInfo() {
+    document.title = a.title + ' - 실시간 경매';
+    $('badge').className = 'badge ' + a.status;
+    $('badge').textContent = statusLabel[a.status];
+    $('title').textContent = a.title;
+    $('desc').textContent = a.description || '';
+    $('seller').textContent = App.mask(a.sellerUsername) + ' 님';
+    $('startPrice').textContent = won(a.startPrice);
+    $('bidUnit').textContent = won(a.bidUnit);
+    $('startAt').textContent = App.fmtTime(a.startAt);
+    $('endAt').textContent = App.fmtTime(a.endAt);
+  }
+
+  function renderPrice(bump) {
+    $('now').textContent = won(a.currentPrice);
+    $('topBidder').textContent = a.highestBidder
+      ? (iAmTop ? '내가 최고 입찰자예요' : '최고 입찰자 ' + a.highestBidder + ' 님')
+      : '아직 입찰이 없어요';
+    if (bump) { $('now').classList.remove('bump'); void $('now').offsetWidth; $('now').classList.add('bump'); }
+  }
+
+  function renderFeed() {
+    $('feed').replaceChildren(...(bids.length === 0
+      ? [el('li', { style: 'color:var(--sub)' }, el('span', { text: '아직 입찰이 없어요. 첫 입찰자가 되어 보세요!' }))]
+      : bids.map((b) => el('li', {},
+          el('span', {}, el('span', { text: b.bidder + ' 님' }), el('span', { class: 't', text: clock(b.bidAt) })),
+          el('span', { text: won(b.amount) })))));
+  }
+
+  function renderTimer() { $('timer').textContent = App.timeText(a); }
+
+  function setLive(on, text) {
+    $('dot').className = 'dot' + (on ? ' live' : '');
+    $('liveText').textContent = text;
+  }
+
+  /** 상태·로그인에 따라 입찰 영역을 바꾼다. 같은 상태면 입력 중인 칸을 건드리지 않는다. */
+  function renderAction() {
+    const user = me();
+    let key;
+    if (a.status === 'ENDED') key = 'ended';
+    else if (a.status === 'SCHEDULED') key = 'scheduled';
+    else if (!user) key = 'login';
+    else if (user === a.sellerUsername) key = 'seller';
+    else key = 'bid';
+
+    if (key === 'bid' && actionKey === 'bid') { updateBidForm(); return; }
+    actionKey = key;
+    const box = $('action');
+    box.replaceChildren();
+    if (key === 'ended') {
+      box.append(el('div', { class: 'sep' }), el('div', { class: 'winner' },
+        a.highestBidder
+          ? el('div', {}, el('div', { text: '경매가 끝났어요' }), el('b', { text: a.highestBidder + ' 님 낙찰' }), el('div', { text: '최종 ' + won(a.currentPrice) }))
+          : el('div', { text: '입찰 없이 종료됐어요.' })));
+    } else if (key === 'scheduled') {
+      box.append(el('div', { class: 'notice', text: App.fmtTime(a.startAt) + '에 시작해요. 시작되면 이 화면에서 바로 입찰할 수 있어요.' }));
+    } else if (key === 'login') {
+      box.append(el('div', { class: 'notice', text: '입찰하려면 로그인이 필요해요. 로그인 없이도 현황은 계속 볼 수 있어요.' }),
+        el('div', { class: 'sep' }),
+        el('a', { class: 'btn block', href: 'login.html?next=' + encodeURIComponent('auction.html?id=' + id), text: '로그인하고 입찰하기' }));
+    } else if (key === 'seller') {
+      box.append(el('div', { class: 'notice', text: '내가 등록한 경매예요. 내 경매에는 입찰할 수 없어요.' }));
+    } else {
+      buildBidForm(box);
+    }
+  }
+
+  function buildBidForm(box) {
+    const unit = a.bidUnit;
+    const amount = el('input', { id: 'amount', type: 'number', inputmode: 'numeric', min: '1', 'aria-label': '입찰 금액(원)' });
+    const add = (n) => () => { amount.value = (Number(amount.value) || minBid()) + n; };
+    const form = el('form', { id: 'bidForm', novalidate: '' },
+      el('div', { class: 'minbid', id: 'minbid' }),
+      el('label', { for: 'amount', text: '입찰 금액 (원)' }),
+      amount,
+      el('div', { class: 'chips' },
+        el('button', { type: 'button', class: 'tab', text: '최소 금액', onclick: () => { amount.value = minBid(); } }),
+        el('button', { type: 'button', class: 'tab', text: '+' + unit.toLocaleString('ko-KR'), onclick: add(unit) }),
+        el('button', { type: 'button', class: 'tab', text: '+' + (unit * 5).toLocaleString('ko-KR'), onclick: add(unit * 5) })),
+      el('div', { class: 'sep' }),
+      el('button', { class: 'btn block', id: 'bidBtn', type: 'submit' }),
+      el('div', { class: 'hint', text: '입찰은 한 번 하면 취소할 수 없어요.' }));
+    form.onsubmit = (ev) => { ev.preventDefault(); submitBid(); };
+    box.append(form);
+    amount.value = minBid();
+    updateBidForm();
+  }
+
+  function updateBidForm() {
+    const min = minBid();
+    $('minbid').replaceChildren(
+      document.createTextNode(a.highestBidder ? '지금 입찰하려면 ' : '첫 입찰은 시작 가격 '),
+      el('b', { text: won(min) }),
+      document.createTextNode(' 이상이어야 해요'));
+    const amount = $('amount');
+    if (Number(amount.value) < min) amount.value = min;   // 가격이 올랐으면 입력칸도 맞춰 올린다
+    $('bidBtn').textContent = '입찰하기';
+  }
+
+  function renderAll(bump) { renderInfo(); renderPrice(bump); renderTimer(); renderAction(); renderFeed(); }
+
+  // ---------- 입찰 ----------
+  function submitBid() {
+    const amount = Number($('amount').value);
+    if (!Number.isInteger(amount) || amount <= 0) return App.toast('입찰 금액을 숫자로 입력해 주세요.', 'err');
+    if (iAmTop) return App.toast('이미 최고 입찰자예요. 다른 사람이 입찰하면 다시 입찰할 수 있어요.', 'err');
+    if (amount < minBid()) return App.toast('최소 ' + won(minBid()) + ' 이상 입찰해야 해요.', 'err');
+    if (!client || !client.connected) return App.toast('실시간 연결 중이에요. 잠시 후 다시 눌러 주세요.', 'err');
+    if (!confirm(won(amount) + '에 입찰할까요?\n입찰은 취소할 수 없어요.')) return;
+    lastMyBid = amount;
+    client.publish({ destination: '/app/auctions/' + id + '/bid', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount }) });
+    $('bidBtn').disabled = true;                       // 연달아 눌러 중복 전송하는 것을 막는다
+    setTimeout(() => { const b = $('bidBtn'); if (b) b.disabled = false; }, 1200);
+  }
+
+  function onBidMessage(m) {
+    const mine = lastMyBid !== null && m.amount === lastMyBid && m.bidder === App.mask(me());
+    iAmTop = mine;
+    if (mine) { lastMyBid = null; App.toast('입찰에 성공했어요!', 'ok'); }
+    a.currentPrice = m.amount;
+    a.highestBidder = m.bidder;
+    bids.unshift({ bidder: m.bidder, amount: m.amount, bidAt: m.bidAt });
+    bids = bids.slice(0, 20);
+    renderPrice(true); renderAction(); renderFeed();
+  }
+
+  function onEnded(m) {
+    a.status = 'ENDED';
+    a.currentPrice = m.finalPrice;
+    a.highestBidder = m.winner;
+    renderAll(false);
+    setLive(false, '경매가 끝났어요');
+    if (client) client.deactivate();
+  }
+
+  function onError(e) {
+    lastMyBid = null;
+    if (e.message && e.message.includes('이미 최고 입찰자')) iAmTop = true;
+    App.toast(App.friendly(e.message || '입찰하지 못했어요.'), 'err');
+    renderPrice(false); renderAction();
+  }
+
+  // ---------- 서버와 동기화 ----------
+  async function refresh() {
+    lastCheck = Date.now();
+    try {
+      const [detail, history] = await Promise.all([App.api('/api/auctions/' + id), App.api('/api/auctions/' + id + '/bids')]);
+      const changed = !a || detail.currentPrice !== a.currentPrice;
+      a = detail; bids = history;
+      if (changed && iAmTop && !(me() && a.highestBidder === App.mask(me()))) iAmTop = false;
+      renderAll(false);
+    } catch (e) {
+      if (!a) fatal(e.message);
+    }
+  }
+
+  function connect() {
+    const token = App.getToken();
+    if (!token || a.status === 'ENDED') return;
+    client = new StompJs.Client({
+      brokerURL: (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
+      connectHeaders: { Authorization: 'Bearer ' + token },
+      reconnectDelay: 3000,
+      beforeConnect: () => {
+        const t = App.getToken();
+        if (!t) { client.deactivate(); return; }
+        client.connectHeaders = { Authorization: 'Bearer ' + t };
+      }
+    });
+    client.onConnect = () => {
+      setLive(true, '실시간으로 연결됨');
+      client.subscribe('/topic/auctions/' + id, (f) => onBidMessage(JSON.parse(f.body)));
+      client.subscribe('/topic/auctions/' + id + '/status', (f) => onEnded(JSON.parse(f.body)));
+      client.subscribe('/user/queue/errors', (f) => onError(JSON.parse(f.body)));
+      refresh();                                       // 끊겼던 동안 놓친 입찰을 다시 받아온다
+    };
+    client.onWebSocketClose = () => { if (a.status !== 'ENDED') setLive(false, '연결이 끊겼어요. 다시 연결하는 중…'); };
+    client.onStompError = () => {
+      setLive(false, '실시간 연결에 실패했어요');
+      if (!App.getToken()) { client.deactivate(); App.toast('로그인이 만료됐어요. 다시 로그인해 주세요.', 'err'); renderAll(false); }
+    };
+    client.activate();
+  }
+
+  async function start() {
+    if (!Number.isInteger(id) || id <= 0) return fatal('올바르지 않은 주소예요.');
+    await refresh();
+    if (!a) return;
+    $('content').hidden = false;
+    if (a.status === 'ENDED') setLive(false, '종료된 경매예요');
+    else if (App.getToken()) { setLive(false, '실시간 연결 중…'); connect(); }
+    else setLive(false, '3초마다 자동으로 새로고침해요 (로그인하면 실시간으로 받아요)');
+
+    setInterval(() => {                                // 남은 시간 표시와 시작/종료 시점 확인
+      if (!a) return;
+      renderTimer();
+      const target = a.status === 'SCHEDULED' ? a.startAt : a.endAt;
+      const due = a.status !== 'ENDED' && App.parseTime(target) <= Date.now();
+      if (due && Date.now() - lastCheck > 2000) setTimeout(refresh, 1500);
+    }, 1000);
+    // 로그인 안 한 사람은 3초마다, 한 사람은 놓친 게 없는지 15초마다 다시 확인
+    setInterval(() => { if (a && a.status !== 'ENDED' && (!App.getToken() || !(client && client.connected) || Date.now() - lastCheck > 15000)) refresh(); }, App.getToken() ? 5000 : 3000);
+  }
+  start();
+</script>
+</body>
+</html>

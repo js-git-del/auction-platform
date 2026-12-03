@@ -56,6 +56,12 @@
         WHERE status = 'SCHEDULED' AND start_at &lt;= #{now}
     </update>
 
+    <!-- 곧 종료 처리될 경매 id. 종료 알림을 보낼 대상을 알기 위해 UPDATE 전에 조회한다 -->
+    <select id="findIdsToEnd" resultType="long">
+        SELECT id FROM auctions
+        WHERE status = 'ONGOING' AND end_at &lt;= #{now}
+    </select>
+
     <update id="endDueAuctions">
         UPDATE auctions
         SET status = 'ENDED'

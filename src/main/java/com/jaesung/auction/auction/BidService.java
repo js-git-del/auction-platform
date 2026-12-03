@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -40,6 +41,17 @@ public class BidService {
         // 아직 커밋 전이라 이 경매 행은 우리가 잠그고 있다. 방금 반영한 값이 그대로 읽힌다.
         AuctionDetailRow row = auctionMapper.findDetailById(auctionId);
         return new BidResult(auctionId, amount, MaskingUtil.mask(row.getHighestBidderUsername()), now);
+    }
+
+    /** 한 경매의 최근 입찰 내역(최신순, 최대 20건). 입찰자 이름은 마스킹된다. */
+    @Transactional(readOnly = true)
+    public List<BidHistoryResponse> recentBids(Long auctionId) {
+        if (auctionMapper.findDetailById(auctionId) == null) {
+            throw new NotFoundException("경매를 찾을 수 없습니다.");
+        }
+        return bidMapper.findRecentByAuctionId(auctionId, 20).stream()
+                .map(BidHistoryResponse::from)
+                .toList();
     }
 
     /** 갱신이 0건이었던 이유를 사용자에게 알려줄 메시지로 바꾼다. */

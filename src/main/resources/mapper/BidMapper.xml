@@ -7,4 +7,13 @@
         INSERT INTO bids (auction_id, bidder_id, amount)
         VALUES (#{auctionId}, #{bidderId}, #{amount})
     </insert>
+
+    <select id="findRecentByAuctionId" resultType="com.jaesung.auction.auction.BidHistoryRow">
+        SELECT u.username AS bidder_username, b.amount, b.created_at
+        FROM bids b
+        JOIN users u ON u.id = b.bidder_id
+        WHERE b.auction_id = #{auctionId}
+        ORDER BY b.id DESC
+        LIMIT #{limit}
+    </select>
 </mapper>

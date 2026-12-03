@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실시간 경매</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top" id="nav"></header>
+<main class="wrap">
+  <h1>경매 목록</h1>
+  <p class="lead">마음에 드는 경매를 골라 입찰해 보세요. 입찰 현황은 실시간으로 바뀌어요.</p>
+  <div class="tabs" id="tabs"></div>
+  <div class="grid" id="list"></div>
+  <div style="text-align:center;margin-top:28px"><button class="btn ghost" id="more" hidden>더 보기</button></div>
+</main>
+<script src="js/common.js"></script>
+<script>
+  const { el, $, won, statusLabel, timeText } = App;
+  const FILTERS = [['', '전체'], ['ONGOING', '진행 중'], ['SCHEDULED', '시작 전'], ['ENDED', '종료']];
+  const SIZE = 12;
+  let status = 'ONGOING', page = 0, items = [];
+
+  function renderTabs() {
+    $('tabs').replaceChildren(...FILTERS.map(([v, label]) =>
+      el('button', { class: 'tab' + (v === status ? ' on' : ''), text: label, onclick: () => { status = v; page = 0; load(true); } })));
+  }
+
+  function card(a) {
+    const price = el('div', { class: 'price', text: won(a.currentPrice) });
+    const t = el('div', { class: 'meta', 'data-id': a.id, text: timeText(a) });
+    return el('a', { class: 'item', href: 'auction.html?id=' + a.id },
+      el('span', { class: 'badge ' + a.status, text: statusLabel[a.status] }),
+      el('h3', { text: a.title }), price, t);
+  }
+
+  async function load(reset) {
+    renderTabs();
+    try {
+      const q = (status ? 'status=' + status + '&' : '') + 'page=' + page + '&size=' + SIZE;
+      const rows = await App.api('/api/auctions?' + q);
+      items = reset ? rows : items.concat(rows);
+      $('more').hidden = rows.length < SIZE;
+      if (items.length === 0) {
+        $('list').replaceChildren(el('div', { class: 'empty', style: 'grid-column:1/-1' },
+          el('div', { text: status === 'ONGOING' ? '지금 진행 중인 경매가 없어요.' : '해당하는 경매가 없어요.' }),
+          el('a', { class: 'btn', href: 'new.html', text: '첫 경매 등록하기' })));
+      } else {
+        $('list').replaceChildren(...items.map(card));
+      }
+    } catch (e) {
+      $('list').replaceChildren(el('div', { class: 'error', style: 'grid-column:1/-1', text: e.message }));
+    }
+  }
+
+  $('more').onclick = () => { page++; load(false); };
+  // 남은 시간을 1초마다 갱신 (서버에 다시 묻지 않고 화면에서 계산)
+  setInterval(() => {
+    document.querySelectorAll('.meta[data-id]').forEach((n) => {
+      const a = items.find((x) => String(x.id) === n.dataset.id);
+      if (a) n.textContent = timeText(a);
+    });
+  }, 1000);
+  load(true);
+</script>
+</body>
+</html>

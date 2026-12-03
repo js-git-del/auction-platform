@@ -20,6 +20,7 @@ import java.util.List;
 public class AuctionController {
 
     private final AuctionService auctionService;
+    private final BidService bidService;
 
     @Operation(summary = "경매 등록", description = "로그인 필요. 종료 시각이 시작 시각 이후이고 현재 이후여야 한다. 시작 시각이 이미 지났으면 바로 ONGOING")
     @PostMapping
@@ -41,5 +42,11 @@ public class AuctionController {
     @GetMapping("/{id}")
     public AuctionDetailResponse detail(@PathVariable Long id) {
         return auctionService.detail(id);
+    }
+
+    @Operation(summary = "입찰 내역", description = "최근 20건, 최신순. 입찰자 이름은 마스킹된다")
+    @GetMapping("/{id}/bids")
+    public List<BidHistoryResponse> bids(@PathVariable Long id) {
+        return bidService.recentBids(id);
     }
 }

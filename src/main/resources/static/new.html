@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>경매 등록 - 실시간 경매</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top" id="nav"></header>
+<main class="wrap">
+  <div class="narrow" style="max-width:640px">
+    <h1>경매 등록</h1>
+    <p class="lead">팔고 싶은 물건을 올려 보세요. 등록 후에는 수정할 수 없어요.</p>
+    <form class="panel" id="form" novalidate>
+      <label for="title">상품명</label>
+      <input id="title" maxlength="100" placeholder="예: 빈티지 카메라">
+      <label for="description">설명 <span class="hint">(선택)</span></label>
+      <textarea id="description" maxlength="2000" placeholder="상태, 구성품 등을 적어 주세요."></textarea>
+      <div class="row2">
+        <div>
+          <label for="startPrice">시작 가격 (원)</label>
+          <input id="startPrice" type="number" min="1" inputmode="numeric" placeholder="10000">
+        </div>
+        <div>
+          <label for="bidUnit">입찰 단위 (원)</label>
+          <input id="bidUnit" type="number" min="1" inputmode="numeric" placeholder="1000">
+        </div>
+      </div>
+      <div class="hint" id="priceHint">입찰할 때마다 이 금액 이상씩 올려야 해요.</div>
+      <label for="startAt">시작 시각</label>
+      <input id="startAt" type="datetime-local">
+      <div class="chips"><button type="button" class="tab" id="startNow">지금 바로 시작</button></div>
+      <label for="endAt">종료 시각</label>
+      <input id="endAt" type="datetime-local">
+      <div class="chips">
+        <button type="button" class="tab" data-min="10">10분 뒤</button>
+        <button type="button" class="tab" data-min="60">1시간 뒤</button>
+        <button type="button" class="tab" data-min="1440">하루 뒤</button>
+      </div>
+      <div class="error" id="error" role="alert"></div>
+      <div class="sep"></div>
+      <button class="btn block" id="submit" type="submit">경매 등록하기</button>
+    </form>
+  </div>
+</main>
+<script src="js/common.js"></script>
+<script>
+  if (App.requireLogin()) {
+    const { $ } = App;
+    const pad = (n) => String(n).padStart(2, '0');
+    // datetime-local 입력칸에 넣을 "YYYY-MM-DDTHH:mm" (브라우저 현지 시각)
+    const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const plus = (min) => new Date(Date.now() + min * 60000);
+
+    $('startAt').value = local(new Date());
+    $('endAt').value = local(plus(60));
+    $('startNow').onclick = () => { $('startAt').value = local(new Date()); };
+    document.querySelectorAll('[data-min]').forEach((b) => {
+      b.onclick = () => {
+        // 종료 시각은 시작 시각을 기준으로 더한다 (시작이 비어 있으면 지금 기준)
+        const base = $('startAt').value ? new Date($('startAt').value) : new Date();
+        $('endAt').value = local(new Date(base.getTime() + Number(b.dataset.min) * 60000));
+      };
+    });
+
+    function updateHint() {
+      const s = Number($('startPrice').value), u = Number($('bidUnit').value);
+      $('priceHint').textContent = s > 0 && u > 0
+        ? `첫 입찰은 ${App.won(s)}부터, 이후에는 ${App.won(u)}씩 이상 올려야 해요.`
+        : '입찰할 때마다 이 금액 이상씩 올려야 해요.';
+    }
+    $('startPrice').oninput = $('bidUnit').oninput = updateHint;
+
+    $('form').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const title = $('title').value.trim();
+      const startPrice = Number($('startPrice').value), bidUnit = Number($('bidUnit').value);
+      const startAt = $('startAt').value, endAt = $('endAt').value;
+      let problem = null;
+      if (!title) problem = '상품명을 입력해 주세요.';
+      else if (!(startPrice >= 1)) problem = '시작 가격을 1원 이상으로 입력해 주세요.';
+      else if (!(bidUnit >= 1)) problem = '입찰 단위를 1원 이상으로 입력해 주세요.';
+      else if (!startAt || !endAt) problem = '시작·종료 시각을 입력해 주세요.';
+      else if (new Date(endAt) <= new Date(startAt)) problem = '종료 시각은 시작 시각보다 뒤여야 해요.';
+      else if (new Date(endAt) <= new Date()) problem = '종료 시각은 지금보다 뒤여야 해요.';
+      if (problem) { $('error').textContent = problem; return; }
+
+      $('submit').disabled = true;
+      $('error').textContent = '';
+      try {
+        const res = await App.api('/api/auctions', { method: 'POST', body: {
+          title, description: $('description').value.trim() || null,
+          startPrice, bidUnit, startAt: startAt + ':00', endAt: endAt + ':00' } });
+        location.href = 'auction.html?id=' + res.id;
+      } catch (e) {
+        $('error').textContent = e.message;
+        $('submit').disabled = false;
+        if (!App.getToken()) location.href = 'login.html?next=new.html';
+      }
+    };
+  }
+</script>
+</body>
+</html>
